@@ -29,6 +29,7 @@ const val PRESENCE_PREFIX = "presence-"
 
 class PusherService : MChannel {
     private var _pusherInstance: Pusher? = null
+    private var _authorizer: HttpAuthorizer? = null
 
     companion object {
         var enableLogging: Boolean = false
@@ -79,15 +80,15 @@ class PusherService : MChannel {
         val args = JSONObject(call.arguments.toString())
         val initArgs: JSONObject = args.getJSONObject("initArgs")
         enableLogging = initArgs.getBoolean("enableLogging")
+        val options: JSONObject = args.getJSONObject("pusherOptions")
 
         if(_pusherInstance == null) {
-            val options: JSONObject = args.getJSONObject("pusherOptions")
             val pusherOptions = PusherOptions()
 
             if (!options.isNull("auth")) {
                 val auth: JSONObject = options.getJSONObject("auth")
                 val endpoint: String = auth.getString("endpoint")
-                val headersMap: Map<String, String> = Gson().fromJson<Map<String, String>>(auth.getString("headers"), Map::class.java)
+                val headersMap = authHeaders(auth)
                 val encodedConnectionFactory = if (headersMap.containsValue("application/json"))
                     JsonEncodedConnectionFactory() else UrlEncodedConnectionFactory()
 
@@ -95,6 +96,7 @@ class PusherService : MChannel {
                 authorizer.setHeaders(headersMap)
 
                 pusherOptions.authorizer = authorizer
+                _authorizer = authorizer
             }
 
             pusherOptions.setHost(options.getString("host"))
@@ -114,10 +116,20 @@ class PusherService : MChannel {
             _pusherInstance = Pusher(args.getString("appKey"), pusherOptions)
 
             debugLog("Pusher initialized")
+        } else if (!options.isNull("auth")) {
+            // The client lives as long as the app process, but the auth
+            // headers (e.g. a bearer token) change when the user signs out
+            // and in again. Use the latest ones for the next private or
+            // presence channel authorization.
+            _authorizer?.setHeaders(authHeaders(options.getJSONObject("auth")))
+            debugLog("Pusher auth headers updated")
         }
 
         result.success(null)
     }
+
+    private fun authHeaders(auth: JSONObject): Map<String, String> =
+        Gson().fromJson<Map<String, String>>(auth.getString("headers"), Map::class.java)
 
     private fun connect(result: Result) {
         _pusherInstance?.connect(ConnectionListener(), ConnectionState.ALL)

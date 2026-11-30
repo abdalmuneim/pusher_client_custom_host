@@ -17,6 +17,7 @@ class PusherService: MChannel {
     static let PRESENCE_PREFIX = "presence-"
     
     private var _pusherInstance: Pusher!
+    private var _authRequestBuilder: AuthRequestBuilder?
     private var bindedEvents = Dictionary<String, String>()
     
     struct Utils {
@@ -74,8 +75,14 @@ class PusherService: MChannel {
             Utils.enableLogging = pusherArgs.initArgs.enableLogging
             
             if(_pusherInstance == nil) {
+                var authMethod: AuthMethod = .noMethod
+                if let auth = pusherArgs.pusherOptions.auth {
+                    let authRequestBuilder = AuthRequestBuilder(pusherAuth: auth)
+                    _authRequestBuilder = authRequestBuilder
+                    authMethod = .authRequestBuilder(authRequestBuilder: authRequestBuilder)
+                }
                 let pusherOptions = PusherClientOptions(
-                    authMethod: pusherArgs.pusherOptions.auth == nil ? .noMethod : AuthMethod.authRequestBuilder(authRequestBuilder: AuthRequestBuilder(pusherAuth: pusherArgs.pusherOptions.auth!)),
+                    authMethod: authMethod,
                     host: pusherArgs.pusherOptions.cluster != nil ? .cluster(pusherArgs.pusherOptions.cluster!) : .host(pusherArgs.pusherOptions.host),
                     port: pusherArgs.pusherOptions.encrypted ? pusherArgs.pusherOptions.wssPort : pusherArgs.pusherOptions.wsPort,
                     useTLS: pusherArgs.pusherOptions.encrypted,
@@ -89,9 +96,15 @@ class PusherService: MChannel {
                 _pusherInstance.connection.pongResponseTimeoutInterval = Double(pusherArgs.pusherOptions.pongTimeout) / 1000
                 _pusherInstance.connection.delegate = ConnectionListener.default
                 Utils.debugLog(msg: "Pusher initialized")
-                
-                result(nil)
+            } else if let auth = pusherArgs.pusherOptions.auth {
+                // The client lives as long as the app process, but the auth
+                // headers (e.g. a bearer token) change when the user signs
+                // out and in again. Use the latest ones for the next private
+                // or presence channel authorization.
+                _authRequestBuilder?.pusherAuth = auth
+                Utils.debugLog(msg: "Pusher auth headers updated")
             }
+            result(nil)
         } catch let err {
             Utils.errorLog(msg: err.localizedDescription)
             result(FlutterError(code: "INIT_ERROR", message: err.localizedDescription, details: err))
